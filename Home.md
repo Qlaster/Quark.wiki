@@ -7,46 +7,55 @@
 
 # A simple example:
 
-## Template
-
-<title>**{$title}**</title>
-
-<footer>**{$$copyright}**</footer>
-
-
-
-**{if $logo}**
-
-	<img src="**{$logo}**" alt="logo" />
-
-**{end}**
-
-
-``{foreach $slider['main']['list'] as $value}``
-
-	<li class="slider">
-
-		<a href="**{$value['link']}**">
-
-			<img src="**{$value['image']}**" alt="**{$value['info']}**" />
-
-		</a>
-
-	</li> 
-
-{end}
-
-
 ## ORM
+```sql
 $orm->where(['id'=>1])->select();
 $orm->where('id = ?', 1)->select();
 
+$orm->table('tablename')->insert($data);
+$orm->table('tablename')->where(['id'=>6])->delete();
+
+$orm->table('tablename')->where(['id'=>2])->update($data);
+$orm->table('tablename')->like($like)->where($where)->select();
+```
 
 ## Routing
+```ini
 [alias]
  = index
 
 [route]
 admin/* = admin/autoinclude.php
 * => controllers/
+
+[hook]
+test_controller* = controllers/test
+test_provider* = providers/test
+````
+
+## Template
+
+Vars (**Double $** sign - output without escaping):
+```html
+<title> {$title} </title>
+<footer> {$$copyright} </footer>
+```
+
+Condition:
+```html
+{if $logo}
+	<img src="**{$logo}**" alt="logo" />
+{end}
+```
+
+Foreach:
+```html
+{foreach $slider['main']['list'] as $value}
+	<li class="slider">
+		<a href="{$value['link']}">
+			<img src="{$value['image']}" alt="{$value['info']}" />
+		</a>
+	</li> 
+{end}
+```
 
