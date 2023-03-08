@@ -7,34 +7,46 @@
 
 # A simple example:
 
-##Template
+## Template
 
-`<title>**{$title}**</title>`
-`<p>**{$$copyright}**</p>`
-`**{if $logo}**`
-	`<img src="**{$logo}**" alt="logo" />`
-`**{end}**`
+<title>**{$title}**</title>
 
-`**{foreach $slider['main']['list'] as $value} **`
-	`<li class="slider">`
-		`<a href="**{$value['link']}**">`
-			`<img src="**{$value['image']}**" alt="**{$value['info']}**" />`
-		`</a>`
-	`</li> `
-`**{end}**`
+<footer>**{$$copyright}**</footer>
 
 
-##ORM
+
+**{if $logo}**
+
+	<img src="**{$logo}**" alt="logo" />
+
+**{end}**
+
+
+``{foreach $slider['main']['list'] as $value}``
+
+	<li class="slider">
+
+		<a href="**{$value['link']}**">
+
+			<img src="**{$value['image']}**" alt="**{$value['info']}**" />
+
+		</a>
+
+	</li> 
+
+{end}
+
+
+## ORM
 $orm->where(['id'=>1])->select();
 $orm->where('id = ?', 1)->select();
 
 
-##Routing
-`[alias]`
- `= index`
+## Routing
+[alias]
+ = index
 
-`[route]`
-`admin/* = admin/autoinclude.php`
-`* => controllers/`
-
+[route]
+admin/* = admin/autoinclude.php
+* => controllers/
 
