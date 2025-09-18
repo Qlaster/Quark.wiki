@@ -31,7 +31,7 @@ private = ["account/login.php","account/auth2.php"]
 #execute 2 controllers in sequence and complete (parameter ==)
 private == ["account/login.php","account/auth2.php"]
 
-#Execute private/login and stop (endpoint)
+#execute private/login and stop (endpoint)
 private/login == account/login.php
 
 admin/* = admin/autoinclude.php
