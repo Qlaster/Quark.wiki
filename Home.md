@@ -53,7 +53,7 @@ Vars (**Double $** sign - output without escaping):
 Condition:
 ```html
 {if $logo}
-	<img src="**{$logo}**" alt="logo" />
+	<img src="{$logo}" alt="logo" />
 {end}
 ```
 
