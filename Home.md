@@ -25,6 +25,15 @@ $orm->table('tablename')->like($like)->where($where)->select();
  = index
 
 [route]
+#execute 2 controllers in sequence and continue execution
+private = ["account/login.php","account/auth2.php"]
+
+#execute 2 controllers in sequence and complete (parameter ==)
+private == ["account/login.php","account/auth2.php"]
+
+#Execute private/login and stop (endpoint)
+private/login == account/login.php
+
 admin/* = admin/autoinclude.php
 * => controllers/
 
