@@ -1,4 +1,4 @@
-markdown
+
 # QyberTech ORM
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -11,7 +11,7 @@ markdown
 Лёгкий PHP ORM поверх PDO с текучим интерфейсом (fluent interface). Поддерживает SQLite, PostgreSQL и MySQL.
 
 **Требования:** PHP >= 7.0, расширение PDO.
-
+```
 ---
 
 ## Подключение
