@@ -514,7 +514,7 @@ $config = [
 error_reporting = 1
 
 [compilation]
-caсhe = false
+cache = false
 extent = "php"
 nobody = true
 folder = "%TEMP%/templater/"
