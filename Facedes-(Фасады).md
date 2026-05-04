@@ -1,7 +1,6 @@
 
 ---
 
-```markdown
 # Quark Facades — Система фасадов фреймворка
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
