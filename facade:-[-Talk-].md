@@ -1,28 +1,36 @@
 # Talk — иерархический фасад для сообщений  
   
-`Talk` — универсальный фасад для организации иерархических сообщений по схеме **blog → post → message**. Подходит для блогов, систем поддержки, заявок с сайта, рабочих чатов, комментариев к задачам и любых других сценариев, где нужна структура «канал → тема → сообщения».  
+`Talk` — универсальный фасад для организации иерархических сообщений по схеме **blog → post → message**. Подходит для блогов, систем поддержки, заявок с сайта, рабочих чатов, комментариев к товарам и любых других сценариев, где нужна структура «канал → тема → сообщения».  
   
 ---  
   
 ## Содержание  
   
-1. [Установка и конфигурация](#установка-и-конфигурация)  
-2. [Схема базы данных](#схема-базы-данных)  
-3. [Иерархия объектов](#иерархия-объектов)  
-4. [API — Blog](#api--blog)  
-5. [API — Post](#api--post)  
-6. [API — Message](#api--message)  
-7. [Фильтрация через select()](#фильтрация-через-select)  
-8. [JSON-поля: files, tags, meta](#json-поля-files-tags-meta)  
-9. [Polling — получение новых сообщений](#polling--получение-новых-сообщений)  
-10. [Примеры по сценариям](#примеры-по-сценариям)  
-11. [Именование slug](#именование-slug)  
+- [Установка и конфигурация](#установка-и-конфигурация)  
+- [Схема базы данных](#схема-базы-данных)  
+- [Иерархия объектов](#иерархия-объектов)  
+- [API](#api)  
+  - [Blog](#blog)  
+  - [Post](#post)  
+  - [Message](#message)  
+- [Расширенная фильтрация select()](#расширенная-фильтрация-select)  
+- [Polling — получение новых сообщений](#polling--получение-новых-сообщений)  
+- [Архивирование и мягкое удаление](#архивирование-и-мягкое-удаление)  
+- [Поля files, tags, meta](#поля-files-tags-meta)  
+- [Примеры использования](#примеры-использования)  
+  - [Блог со статьями](#блог-со-статьями)  
+  - [Система поддержки (тикеты)](#система-поддержки-тикеты)  
+  - [Заявки с сайта (лиды)](#заявки-с-сайта-лиды)  
+  - [Рабочий чат (каналы)](#рабочий-чат-каналы)  
+  - [Комментарии к товарам](#комментарии-к-товарам)  
+  - [Уведомления и системные сообщения](#уведомления-и-системные-сообщения)  
+- [Именование slug](#именование-slug)  
   
 ---  
   
 ## Установка и конфигурация  
   
-Фасад подключается автоматически через `engine/facades/talk.ini`:  
+Фасад подключается автоматически через файл `engine/facades/talk.php`. Конфигурация хранится в `engine/facades/talk.ini`.  
   
 ```ini  
 [db]  
@@ -34,150 +42,154 @@ posts    = "talk_posts"
 messages = "talk_messages"  
 ```  
   
-Таблицы создаются автоматически при первом обращении к фасаду. Менять имена таблиц можно в `talk.ini` — это позволяет держать несколько независимых экземпляров Talk в одной БД.  
+**Параметры:**  
   
-Доступ в коде:  
+| Параметр | Описание |  
+|---|---|  
+| `db.name` | Имя подключения к БД (из конфига ORM) |  
+| `table.blogs` | Имя таблицы блогов (по умолчанию `talk_blogs`) |  
+| `table.posts` | Имя таблицы постов (по умолчанию `talk_posts`) |  
+| `table.messages` | Имя таблицы сообщений (по умолчанию `talk_messages`) |  
+  
+Таблицы создаются автоматически при первом обращении к фасаду (`CREATE TABLE IF NOT EXISTS`).  
+  
+Доступ к фасаду:  
   
 ```php  
-$APP->talk  
+$APP->talk->blog('support')->...  
 ```  
   
 ---  
   
 ## Схема базы данных  
   
-### `talk_blogs` — каналы / пространства  
+```sql  
+-- Блог — верхний уровень иерархии (канал, раздел, пространство)  
+CREATE TABLE IF NOT EXISTS talk_blogs (  
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,  
+    name     TEXT UNIQUE NOT NULL,  -- уникальный slug (напр. 'support', 'general')  
+    title    TEXT,                  -- человекочитаемое название  
+    tags     TEXT,                  -- JSON-массив меток  
+    meta     TEXT,                  -- JSON-объект для расширений  
+    created  INTEGER,               -- Unix timestamp создания  
+    updated  INTEGER,               -- Unix timestamp последнего изменения  
+    archived INTEGER                -- 0 = активен, 1 = в архиве  
+);  
   
-| Поле | Тип | Описание |  
-|---|---|---|  
-| `id` | INTEGER PK | Внутренний идентификатор |  
-| `name` | TEXT UNIQUE | Slug-идентификатор (`support`, `general`, `leads`) |  
-| `title` | TEXT | Человекочитаемое название |  
-| `tags` | TEXT (JSON) | Массив меток для группировки |  
-| `meta` | TEXT (JSON) | Произвольные расширения |  
-| `created` | INTEGER | Unix timestamp создания |  
-| `updated` | INTEGER | Unix timestamp последнего изменения |  
-| `archived` | INTEGER | 0 = активен, 1 = в архиве |  
+-- Пост — тема, тикет, статья, заявка  
+CREATE TABLE IF NOT EXISTS talk_posts (  
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,  
+    blog_id  INTEGER NOT NULL REFERENCES talk_blogs(id) ON DELETE CASCADE,  
+    name     TEXT NOT NULL,         -- slug поста (уникален в пределах блога)  
+    title    TEXT,                  -- заголовок  
+    author   TEXT,                  -- автор (email, login, имя)  
+    status   TEXT,                  -- произвольный статус: 'open', 'closed', 'pending'  
+    files    TEXT,                  -- JSON-массив путей к прикреплённым файлам  
+    tags     TEXT,                  -- JSON-массив меток  
+    meta     TEXT,                  -- JSON-объект для расширений  
+    created  INTEGER,               -- Unix timestamp создания  
+    updated  INTEGER,               -- Unix timestamp последнего изменения (обновляется при добавлении сообщения)  
+    archived INTEGER,               -- 0 = активен, 1 = в архиве  
+    UNIQUE(blog_id, name)  
+);  
   
-### `talk_posts` — темы / тикеты / статьи  
+-- Сообщение — единица контента внутри поста  
+CREATE TABLE IF NOT EXISTS talk_messages (  
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,  
+    post_id  INTEGER NOT NULL REFERENCES talk_posts(id) ON DELETE CASCADE,  
+    text     TEXT,                  -- текст сообщения  
+    author   TEXT,                  -- автор  
+    files    TEXT,                  -- JSON-массив путей к прикреплённым файлам  
+    tags     TEXT,                  -- JSON-массив меток  
+    meta     TEXT,                  -- JSON-объект для расширений (reply_to, is_pinned и т.д.)  
+    created  INTEGER,               -- Unix timestamp создания  
+    updated  INTEGER,               -- Unix timestamp последнего редактирования  
+    archived INTEGER                -- 0 = активно, 1 = удалено/скрыто (мягкое удаление)  
+);  
+```  
   
-| Поле | Тип | Описание |  
-|---|---|---|  
-| `id` | INTEGER PK | Внутренний идентификатор |  
-| `blog_id` | INTEGER FK | Ссылка на блог (CASCADE DELETE) |  
-| `name` | TEXT | Slug поста, уникальный в пределах блога |  
-| `title` | TEXT | Заголовок темы / обращения |  
-| `author` | TEXT | Автор: email, логин или имя |  
-| `status` | TEXT | Статус: `open`, `in_progress`, `closed`, `resolved` |  
-| `files` | TEXT (JSON) | Прикреплённые файлы |  
-| `tags` | TEXT (JSON) | Метки для фильтрации |  
-| `meta` | TEXT (JSON) | Расширения: priority, assignee, deadline и т.д. |  
-| `created` | INTEGER | Unix timestamp создания |  
-| `updated` | INTEGER | Unix timestamp последнего изменения (обновляется при добавлении сообщения) |  
-| `archived` | INTEGER | 0 = активен, 1 = в архиве |  
-  
-### `talk_messages` — сообщения / комментарии  
-  
-| Поле | Тип | Описание |  
-|---|---|---|  
-| `id` | INTEGER PK | Внутренний идентификатор |  
-| `post_id` | INTEGER FK | Ссылка на пост (CASCADE DELETE) |  
-| `text` | TEXT | Текст сообщения |  
-| `author` | TEXT | Автор: email, логин или имя |  
-| `files` | TEXT (JSON) | Прикреплённые файлы |  
-| `tags` | TEXT (JSON) | Метки (`system`, `internal` и т.д.) |  
-| `meta` | TEXT (JSON) | Расширения: reply_to, is_pinned и т.д. |  
-| `created` | INTEGER | Unix timestamp создания |  
-| `updated` | INTEGER | Unix timestamp последнего редактирования |  
-| `archived` | INTEGER | 0 = активно, 1 = скрыто (мягкое удаление) |  
+`ON DELETE CASCADE` гарантирует, что при удалении блога удаляются все его посты, а при удалении поста — все его сообщения.  
   
 ---  
   
 ## Иерархия объектов  
   
 ```  
-Talk  
- └── blog(string $name)  →  BlogContext  
-      ├── create()  
-      ├── select()  
-      ├── update()  
-      ├── delete()  
-      ├── archive()  
-      └── post(?string $name)  →  PostContext  
-           ├── create()  
-           ├── select()  
-           ├── update()  
-           ├── delete()  
-           ├── archive()  
-           └── message(?int $id)  →  MessageContext  
-                ├── create()  
-                ├── select()  
-                ├── update()  
-                ├── delete()  
-                ├── archive()  
-                └── slice(int $since)  
+Talk (фасад)  
+└── BlogContext       $APP->talk->blog('name')  
+    └── PostContext   ->post('name')  
+        └── MessageContext  ->message(?id)  
+```  
+  
+Каждый уровень — это контекстный объект с методами `create`, `select`, `update`, `delete`, `archive`. Цепочка вызовов не делает запросов к БД до вызова терминального метода — только описывает намерение.  
+  
+```php  
+// Только описание намерения — запросов нет  
+$ctx = $APP->talk->blog('support')->post('ticket-123')->message();  
+  
+// Запрос выполняется здесь  
+$messages = $ctx->select();  
 ```  
   
 ---  
   
-## API — Blog  
+## API  
   
-### `blog(string $name): BlogContext`  
-  
-Входная точка. Возвращает контекст блога с указанным slug.  
+### Blog  
   
 ```php  
-$APP->talk->blog('support')  
+$APP->talk->blog(string $name): BlogContext  
 ```  
   
-### `create(array $data = []): self`  
+Возвращает контекст блога с именем `$name`.  
   
-Создаёт блог. Поле `name` берётся из slug, переданного в `blog()`.  
+#### `BlogContext::create(array $data): self`  
+  
+Создаёт новый блог. Автоматически проставляет `created` и `updated`.  
   
 ```php  
 $APP->talk->blog('support')->create([  
-    'title' => 'Техническая поддержка',  
-    'tags'  => ['support', 'public'],  
+    'title' => 'Служба поддержки',  
+    'tags'  => ['support', 'tickets'],  
 ]);  
 ```  
   
-### `select(...$where): array`  
+#### `BlogContext::select(...$where): array`  
   
-Возвращает данные блога. Поддерживает дополнительные условия фильтрации.  
+Возвращает данные блога. Без аргументов — возвращает запись блога по его `name`.  
   
 ```php  
 $blog = $APP->talk->blog('support')->select();  
-// [['id' => 1, 'name' => 'support', 'title' => 'Техническая поддержка', ...]]  
 ```  
   
-### `update(array $data): self`  
+#### `BlogContext::update(array $data): self`  
   
-Обновляет поля блога. `updated` проставляется автоматически.  
+Обновляет данные блога. Автоматически проставляет `updated`.  
   
 ```php  
-$APP->talk->blog('support')->update(['title' => 'Поддержка клиентов']);  
+$APP->talk->blog('support')->update(['title' => 'Техническая поддержка']);  
 ```  
   
-### `delete(): self`  
+#### `BlogContext::delete(): self`  
   
-Удаляет блог и все его посты и сообщения (CASCADE).  
+Удаляет блог и все его посты и сообщения (каскадно).  
   
 ```php  
-$APP->talk->blog('old-channel')->delete();  
+$APP->talk->blog('old-blog')->delete();  
 ```  
   
-### `archive(bool $state = true): self`  
+#### `BlogContext::archive(bool $state = true): self`  
   
-Переводит блог в архив (или обратно).  
+Переводит блог в архив (`archived = 1`) или восстанавливает (`archived = 0`).  
   
 ```php  
-$APP->talk->blog('old-channel')->archive();       // архивировать  
-$APP->talk->blog('old-channel')->archive(false);  // разархивировать  
+$APP->talk->blog('support')->archive();        // в архив  
+$APP->talk->blog('support')->archive(false);   // восстановить  
 ```  
   
-### `post(?string $name = null): PostContext`  
+#### `BlogContext::post(?string $name = null): PostContext`  
   
-Переходит в контекст постов. Если `$name` не указан — контекст всех постов блога.  
+Переходит в контекст постов. Без аргумента — контекст всех постов блога.  
   
 ```php  
 $APP->talk->blog('support')->post()              // все посты  
@@ -186,244 +198,318 @@ $APP->talk->blog('support')->post('ticket-123')  // конкретный пос�
   
 ---  
   
-## API — Post  
-  
-### `create(array $data = []): self`  
-  
-Создаёт пост. Требует указания имени в `post()`. Статус по умолчанию — `open`.  
+### Post  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-' . uniqid())->create([  
-    'title'  => 'Не работает авторизация',  
+$APP->talk->blog('support')->post(?string $name = null): PostContext  
+```  
+  
+#### `PostContext::create(array $data): self`  
+  
+Создаёт новый пост. Требует, чтобы `name` был передан в `post()`. Автоматически проставляет `created`, `updated`, `blog_id`.  
+  
+```php  
+$APP->talk->blog('support')->post('ticket-abc123')->create([  
+    'title'  => 'Не работает кнопка оплаты',  
     'author' => 'user@example.com',  
     'status' => 'open',  
     'files'  => ['/uploads/screenshot.png'],  
-    'meta'   => ['priority' => 'high', 'browser' => 'Chrome 124'],  
 ]);  
 ```  
   
-### `select(...$where): array`  
+#### `PostContext::select(...$where): array`  
   
-Возвращает посты. Если `post()` вызван без имени — возвращает все посты блога. Поддерживает дополнительные условия.  
+Возвращает список постов. Без `name` — все посты блога. С `name` — конкретный пост.  
   
 ```php  
 // Все посты блога  
-$posts = $APP->talk->blog('support')->post()->select();  
+$APP->talk->blog('support')->post()->select()  
   
 // Только открытые  
-$posts = $APP->talk->blog('support')->post()->select(['status' => 'open']);  
-  
-// Только не архивные  
-$posts = $APP->talk->blog('support')->post()->select(['archived' => 0]);  
+$APP->talk->blog('support')->post()->select(['archived' => 0], ['status' => 'open'])  
   
 // Конкретный пост  
-$post = $APP->talk->blog('support')->post('ticket-abc123')->select();  
+$APP->talk->blog('support')->post('ticket-123')->select()  
 ```  
   
-### `update(array $data): self`  
+#### `PostContext::update(array $data): self`  
   
-Обновляет поля поста. `updated` проставляется автоматически.  
+Обновляет данные поста. Требует `name`. Автоматически проставляет `updated`.  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-abc123')->update([  
-    'status' => 'in_progress',  
-    'meta'   => ['assignee' => 'admin@example.com'],  
-]);  
+$APP->talk->blog('support')->post('ticket-123')->update(['status' => 'closed']);  
 ```  
   
-### `delete(): self`  
+#### `PostContext::delete(): self`  
   
-Удаляет пост и все его сообщения (CASCADE).  
+Удаляет пост и все его сообщения (каскадно). Требует `name`.  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-abc123')->delete();  
+$APP->talk->blog('support')->post('ticket-123')->delete();  
 ```  
   
-### `archive(bool $state = true): self`  
+#### `PostContext::archive(bool $state = true): self`  
   
-Переводит пост в архив (закрывает обращение).  
+Переводит пост в архив или восстанавливает. Требует `name`.  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-abc123')->archive();       // закрыть  
-$APP->talk->blog('support')->post('ticket-abc123')->archive(false);  // переоткрыть  
+$APP->talk->blog('support')->post('ticket-123')->archive();       // закрыть  
+$APP->talk->blog('support')->post('ticket-123')->archive(false);  // переоткрыть  
 ```  
   
-### `message(?int $id = null): MessageContext`  
+#### `PostContext::message(?int $id = null): MessageContext`  
   
-Переходит в контекст сообщений. Если `$id` не указан — контекст всех сообщений поста.  
+Переходит в контекст сообщений. Без аргумента — контекст всех сообщений поста. С ID — контекст конкретного сообщения.  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-abc123')->message()    // все сообщения  
-$APP->talk->blog('support')->post('ticket-abc123')->message(42)  // конкретное сообщение  
+$APP->talk->blog('support')->post('ticket-123')->message()    // все сообщения  
+$APP->talk->blog('support')->post('ticket-123')->message(42)  // сообщение #42  
 ```  
   
 ---  
   
-## API — Message  
-  
-### `create(array $data): self`  
-  
-Создаёт новое сообщение. Всегда вызывается без ID (`message()`). Автоматически обновляет `updated` у родительского поста.  
+### Message  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-abc123')->message()->create([  
-    'text'   => 'Здравствуйте! Опишите проблему подробнее.',  
-    'author' => 'operator@example.com',  
+$APP->talk->blog('support')->post('ticket-123')->message(?int $id = null): MessageContext  
+```  
+  
+#### `MessageContext::create(array $data): self`  
+  
+Добавляет новое сообщение. Автоматически проставляет `created`, `updated`, `post_id`. После добавления обновляет `updated` у родительского поста.  
+  
+```php  
+$APP->talk->blog('support')->post('ticket-123')->message()->create([  
+    'text'   => 'Проблема воспроизводится на Chrome 124',  
+    'author' => 'support@example.com',  
+    'files'  => ['/uploads/log.txt'],  
 ]);  
 ```  
   
-### `select(...$where): array`  
+#### `MessageContext::select(...$where): array`  
   
-Возвращает сообщения. Если `message()` вызван с ID — возвращает только это сообщение.  
+Возвращает список сообщений поста. С ID — возвращает конкретное сообщение.  
   
 ```php  
-// Все сообщения поста  
-$messages = $APP->talk->blog('support')->post('ticket-abc123')->message()->select();  
+// Все сообщения  
+$APP->talk->blog('support')->post('ticket-123')->message()->select()  
   
-// Только не архивные  
-$messages = $APP->talk->blog('support')->post('ticket-abc123')->message()->select(['archived' => 0]);  
+// Только активные  
+$APP->talk->blog('support')->post('ticket-123')->message()->select(['archived' => 0])  
   
 // Конкретное сообщение  
-$msg = $APP->talk->blog('support')->post('ticket-abc123')->message(42)->select();  
+$APP->talk->blog('support')->post('ticket-123')->message(42)->select()  
 ```  
   
-### `update(array $data): self`  
+#### `MessageContext::update(array $data): self`  
   
-Обновляет сообщение. Требует ID в `message(int $id)`. `updated` проставляется автоматически.  
+Обновляет сообщение. Требует ID в `message($id)`. Автоматически проставляет `updated`.  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-abc123')->message(42)->update([  
+$APP->talk->blog('support')->post('ticket-123')->message(42)->update([  
     'text' => 'Исправленный текст сообщения',  
 ]);  
 ```  
   
-### `delete(): self`  
+#### `MessageContext::delete(): self`  
   
 Удаляет сообщение. Требует ID.  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-abc123')->message(42)->delete();  
+$APP->talk->blog('support')->post('ticket-123')->message(42)->delete();  
 ```  
   
-### `archive(bool $state = true): self`  
+#### `MessageContext::archive(bool $state = true): self`  
   
-Мягкое удаление сообщения (скрытие без потери истории). Требует ID.  
+Мягкое удаление сообщения (`archived = 1`). Требует ID.  
   
 ```php  
-$APP->talk->blog('support')->post('ticket-abc123')->message(42)->archive();  
+$APP->talk->blog('support')->post('ticket-123')->message(42)->archive();  
+$APP->talk->blog('support')->post('ticket-123')->message(42)->archive(false); // восстановить  
 ```  
   
-### `slice(int $since): array`  
+#### `MessageContext::slice(int $since): array`  
   
-Возвращает сообщения, созданные **после** указанного Unix timestamp. Используется для polling.  
-  
-```php  
-$newMessages = $APP->talk->blog('support')->post('ticket-abc123')->message()->slice($lastCheck);  
-```  
-  
----  
-  
-## Фильтрация через select()  
-  
-Метод `select()` принимает произвольное количество условий в формате, совместимом с методом `wheres()` ORM.  
-  
-Каждое условие — это массив аргументов для `where()`:  
+Возвращает сообщения, созданные после `$since` (Unix timestamp). Используется для polling.  
   
 ```php  
-// Простое равенство (ключ => значение)  
-->select(['status' => 'open'])  
-  
-// Несколько условий  
-->select(['status' => 'open'], ['archived' => 0])  
-  
-// Условие с оператором  
-->select(['created > ?', 1700000000])  
-  
-// Комбинация  
-->select(['archived' => 0], ['created > ?', strtotime('-7 days')])  
+$newMessages = $APP->talk->blog('support')->post('ticket-123')->message()->slice($lastCheck);  
 ```  
   
 ---  
   
-## JSON-поля: files, tags, meta  
+## Расширенная фильтрация select()  
   
-Поля `files`, `tags`, `meta` автоматически кодируются при записи и декодируются при чтении.  
+Все методы `select()` принимают variadic-аргументы, каждый из которых передаётся в `wheres()` ORM. Это позволяет передавать как простые условия равенства, так и произвольные SQL-выражения.  
   
-**Запись** — передавайте PHP-массивы:  
+**Простые условия (массив ключ → значение):**  
   
 ```php  
-->create([  
-    'files' => ['/uploads/screenshot.png', '/uploads/log.txt'],  
-    'tags'  => ['bug', 'urgent'],  
-    'meta'  => ['priority' => 'high', 'browser' => 'Chrome 124'],  
-])  
+// Только открытые и не архивные посты  
+$APP->talk->blog('support')->post()->select(  
+    ['archived' => 0],  
+    ['status'   => 'open']  
+);  
 ```  
   
-**Чтение** — получаете PHP-массивы:  
+**SQL-выражения с параметрами:**  
   
 ```php  
-$post = $APP->talk->blog('support')->post('ticket-abc123')->select()[0];  
+// Посты, созданные после определённой даты  
+$APP->talk->blog('blog')->post()->select(  
+    ['created > ?', 1700000000]  
+);  
   
-$post['files'];  // ['/uploads/screenshot.png', '/uploads/log.txt']  
-$post['tags'];   // ['bug', 'urgent']  
-$post['meta'];   // ['priority' => 'high', 'browser' => 'Chrome 124']  
+// Сообщения конкретного автора  
+$APP->talk->blog('support')->post('ticket-123')->message()->select(  
+    ['author = ?', 'admin@example.com'],  
+    ['archived' => 0]  
+);  
 ```  
   
-Поле `meta` удобно для хранения произвольных атрибутов без изменения схемы БД:  
+**Без условий — вернуть всё:**  
   
 ```php  
-// Тикет поддержки  
-'meta' => ['priority' => 'high', 'assignee' => 'admin@example.com', 'deadline' => '2025-06-01']  
-  
-// Заявка с сайта  
-'meta' => ['phone' => '+7 999 123-45-67', 'source' => 'landing-page', 'utm' => 'google']  
-  
-// Сообщение в чате  
-'meta' => ['reply_to' => 15, 'is_pinned' => true]  
+$APP->talk->blog('support')->post()->select()  
 ```  
   
 ---  
   
 ## Polling — получение новых сообщений  
   
-Метод `slice(int $since)` возвращает только сообщения, созданные после указанного timestamp. Это основа для простого polling без WebSocket.  
+Для реализации обновления в реальном времени без WebSocket используйте метод `slice()` совместно с `setInterval` на клиенте.  
   
-**PHP (контроллер):**  
+**PHP-контроллер:**  
   
 ```php  
-// Клиент передаёт timestamp последнего известного сообщения  
+// controller: /admin/talk/poll  
 $since = (int) $_GET['since'];  
-$messages = $APP->talk->blog('support')->post('ticket-abc123')->message()->slice($since);  
+$slug  = $_GET['post'];  
   
+$messages = $APP->talk->blog('support')->post($slug)->message()->slice($since);  
+  
+header('Content-Type: application/json');  
 echo json_encode($messages);  
 ```  
   
-**JavaScript (клиент):**  
+**JavaScript-клиент:**  
   
 ```javascript  
-let lastCheck = Math.floor(Date.now() / 1000);  
+var lastCheck = Math.floor(Date.now() / 1000);  
   
 setInterval(function() {  
-    fetch('/api/messages?since=' + lastCheck)  
-        .then(r => r.json())  
-        .then(messages => {  
-            if (messages.length) {  
-                messages.forEach(msg => renderMessage(msg));  
-                lastCheck = messages[messages.length - 1].created;  
-            }  
-        });  
-}, 3000); // проверять каждые 3 секунды  
+    $.getJSON('/admin/talk/poll', { post: 'ticket-123', since: lastCheck }, function(messages) {  
+        if (messages.length) {  
+            messages.forEach(function(msg) {  
+                $('#chat').append('<div>' + msg.author + ': ' + msg.text + '</div>');  
+            });  
+            lastCheck = messages[messages.length - 1].created;  
+        }  
+    });  
+}, 3000);  
+```  
+  
+`slice()` возвращает сообщения, отсортированные по `created ASC`, что гарантирует правильный порядок при отображении.  
+  
+---  
+  
+## Архивирование и мягкое удаление  
+  
+Все три уровня иерархии поддерживают поле `archived`. Это позволяет скрывать записи без физического удаления из БД — история сохраняется.  
+  
+```php  
+// Закрыть тикет (перевести в архив)  
+$APP->talk->blog('support')->post('ticket-123')->archive();  
+  
+// Восстановить тикет  
+$APP->talk->blog('support')->post('ticket-123')->archive(false);  
+  
+// Скрыть сообщение (мягкое удаление)  
+$APP->talk->blog('support')->post('ticket-123')->message(42)->archive();  
+  
+// Получить только активные посты  
+$APP->talk->blog('support')->post()->select(['archived' => 0]);  
+  
+// Получить только архивные (закрытые тикеты)  
+$APP->talk->blog('support')->post()->select(['archived' => 1]);  
+```  
+  
+Физическое удаление (с каскадом) доступно через `delete()`:  
+  
+```php  
+// Удалить пост и все его сообщения безвозвратно  
+$APP->talk->blog('support')->post('ticket-123')->delete();  
 ```  
   
 ---  
   
-## Примеры по сценариям  
+## Поля files, tags, meta  
   
-### Блог / статьи  
+Поля `files`, `tags`, `meta` хранятся в БД как JSON-строки. Фасад автоматически кодирует их при записи и декодирует при чтении — в PHP вы всегда работаете с массивами.  
+  
+### files  
+  
+Массив путей к прикреплённым файлам. Доступен на уровне постов и сообщений.  
+  
+```php  
+// Создать пост с вложениями  
+$APP->talk->blog('support')->post('ticket-abc')->create([  
+    'title' => 'Ошибка при загрузке',  
+    'files' => ['/uploads/2024/screenshot.png', '/uploads/2024/log.txt'],  
+]);  
+  
+// Прочитать  
+$post = $APP->talk->blog('support')->post('ticket-abc')->select();  
+// $post[0]['files'] === ['/uploads/2024/screenshot.png', '/uploads/2024/log.txt']  
+```  
+  
+### tags  
+  
+Массив строковых меток. Используется для категоризации и фильтрации.  
+  
+```php  
+$APP->talk->blog('support')->post('ticket-abc')->create([  
+    'title' => 'Проблема с оплатой',  
+    'tags'  => ['billing', 'urgent', 'payment'],  
+]);  
+```  
+  
+### meta  
+  
+JSON-объект для произвольных расширений без изменения схемы БД.  
+  
+```php  
+// Хранить дополнительные данные  
+$APP->talk->blog('support')->post('ticket-abc')->message()->create([  
+    'text' => 'Статус изменён',  
+    'meta' => [  
+        'type'       => 'system',       // системное сообщение  
+        'old_status' => 'open',  
+        'new_status' => 'closed',  
+    ],  
+]);  
+  
+// Для сообщений чата  
+$APP->talk->blog('workspace')->post('general')->message()->create([  
+    'text' => 'Привет!',  
+    'meta' => [  
+        'reply_to' => 37,   // ID сообщения, на которое отвечаем  
+        'is_pinned' => false,  
+    ],  
+]);  
+```  
+  
+---  
+  
+## Примеры использования  
+  
+### Блог со статьями  
   
 ```php  
 // Создать раздел блога  
-$APP->talk->blog('company-blog')->create(['title' => 'Блог компании']);  
+$APP->talk->blog('company-blog')->create([  
+    'title' => 'Блог компании',  
+]);  
   
 // Опубликовать статью  
 $APP->talk->blog('company-blog')->post('release-2-0')->create([  
@@ -431,19 +517,25 @@ $APP->talk->blog('company-blog')->post('release-2-0')->create([
     'author' => 'editor@example.com',  
     'status' => 'published',  
     'tags'   => ['release', 'news'],  
+    'files'  => ['/uploads/banner-2-0.jpg'],  
 ]);  
   
 // Добавить комментарий к статье  
 $APP->talk->blog('company-blog')->post('release-2-0')->message()->create([  
-    'text'   => 'Отличный релиз, спасибо!',  
+    'text'   => 'Отличный релиз!',  
     'author' => 'reader@example.com',  
 ]);  
   
 // Получить все опубликованные статьи  
-$articles = $APP->talk->blog('company-blog')->post()->select(['status' => 'published', 'archived' => 0]);  
+$posts = $APP->talk->blog('company-blog')->post()->select(  
+    ['status'   => 'published'],  
+    ['archived' => 0]  
+);  
   
 // Получить комментарии к статье  
-$comments = $APP->talk->blog('company-blog')->post('release-2-0')->message()->select(['archived' => 0]);  
+$comments = $APP->talk->blog('company-blog')->post('release-2-0')->message()->select(  
+    ['archived' => 0]  
+);  
 ```  
   
 ---  
@@ -452,46 +544,42 @@ $comments = $APP->talk->blog('company-blog')->post('release-2-0')->message()->se
   
 ```php  
 // Создать канал поддержки  
-$APP->talk->blog('support')->create(['title' => 'Техническая поддержка']);  
+$APP->talk->blog('support')->create(['title' => 'Служба поддержки']);  
   
-// Пользователь создаёт обращение  
+// Пользователь создаёт тикет  
 $ticketSlug = 'ticket-' . uniqid();  
 $APP->talk->blog('support')->post($ticketSlug)->create([  
-    'title'  => 'Не работает авторизация через Google',  
+    'title'  => 'Не работает кнопка оплаты',  
     'author' => 'user@example.com',  
     'status' => 'open',  
-    'files'  => ['/uploads/error-screenshot.png'],  
-    'meta'   => ['browser' => 'Firefox 125', 'os' => 'Windows 11'],  
+    'files'  => ['/uploads/screenshot.png'],  
+    'tags'   => ['billing', 'urgent'],  
 ]);  
   
 // Оператор отвечает  
 $APP->talk->blog('support')->post($ticketSlug)->message()->create([  
-    'text'   => 'Здравствуйте! Попробуйте очистить кэш браузера.',  
+    'text'   => 'Добрый день! Уточните, какой браузер используете?',  
     'author' => 'support@example.com',  
-    'tags'   => ['operator-reply'],  
 ]);  
   
 // Пользователь отвечает  
 $APP->talk->blog('support')->post($ticketSlug)->message()->create([  
-    'text'   => 'Не помогло, проблема осталась.',  
+    'text'   => 'Chrome 124 на Windows 11',  
     'author' => 'user@example.com',  
 ]);  
   
-// Оператор берёт тикет в работу  
-$APP->talk->blog('support')->post($ticketSlug)->update([  
-    'status' => 'in_progress',  
-    'meta'   => ['assignee' => 'senior@example.com'],  
-]);  
-  
 // Закрыть тикет  
-$APP->talk->blog('support')->post($ticketSlug)->update(['status' => 'resolved']);  
+$APP->talk->blog('support')->post($ticketSlug)->update(['status' => 'closed']);  
 $APP->talk->blog('support')->post($ticketSlug)->archive();  
   
 // Список открытых тикетов  
-$open = $APP->talk->blog('support')->post()->select(['status' => 'open', 'archived' => 0]);  
+$open = $APP->talk->blog('support')->post()->select(  
+    ['status'   => 'open'],  
+    ['archived' => 0]  
+);  
   
-// Список тикетов в работе  
-$inProgress = $APP->talk->blog('support')->post()->select(['status' => 'in_progress']);  
+// Список закрытых (архивных)  
+$closed = $APP->talk->blog('support')->post()->select(['archived' => 1]);  
 ```  
   
 ---  
@@ -499,36 +587,39 @@ $inProgress = $APP->talk->blog('support')->post()->select(['status' => 'in_progr
 ### Заявки с сайта (лиды)  
   
 ```php  
-// Создать канал для заявок  
+// Канал для входящих заявок  
 $APP->talk->blog('leads')->create(['title' => 'Заявки с сайта']);  
   
-// Новая заявка от посетителя  
+// Новая заявка (из формы обратной связи)  
 $leadSlug = 'lead-' . uniqid();  
 $APP->talk->blog('leads')->post($leadSlug)->create([  
-    'title'  => 'Заявка на обратный звонок',  
-    'author' => 'Иван Петров',  
+    'title'  => 'Заявка: ' . $_POST['name'],  
+    'author' => $_POST['email'],  
     'status' => 'new',  
     'meta'   => [  
-        'phone'  => '+7 999 123-45-67',  
-        'source' => 'landing-page',  
-        'utm'    => 'google-cpc',  
-        'time'   => 'после 18:00',  
+        'phone'   => $_POST['phone'],  
+        'message' => $_POST['message'],  
+        'source'  => 'landing-page',  
+        'utm'     => $_GET['utm_source'] ?? null,  
     ],  
 ]);  
   
-// Менеджер оставляет внутреннюю заметку  
+// Менеджер берёт заявку в работу  
+$APP->talk->blog('leads')->post($leadSlug)->update(['status' => 'in_progress']);  
 $APP->talk->blog('leads')->post($leadSlug)->message()->create([  
-    'text'   => 'Позвонил, договорились на встречу 15 мая.',  
+    'text'   => 'Позвонил клиенту, договорились на встречу 15 мая',  
     'author' => 'manager@example.com',  
-    'tags'   => ['internal'],  
 ]);  
   
-// Закрыть заявку как обработанную  
-$APP->talk->blog('leads')->post($leadSlug)->update(['status' => 'closed']);  
+// Заявка закрыта  
+$APP->talk->blog('leads')->post($leadSlug)->update(['status' => 'won']);  
 $APP->talk->blog('leads')->post($leadSlug)->archive();  
   
 // Все новые заявки  
-$newLeads = $APP->talk->blog('leads')->post()->select(['status' => 'new', 'archived' => 0]);  
+$newLeads = $APP->talk->blog('leads')->post()->select(  
+    ['status'   => 'new'],  
+    ['archived' => 0]  
+);  
 ```  
   
 ---  
@@ -537,64 +628,68 @@ $newLeads = $APP->talk->blog('leads')->post()->select(['status' => 'new', 'archi
   
 ```php  
 // Создать каналы  
-$APP->talk->blog('general')->create(['title' => 'Общий']);  
-$APP->talk->blog('dev')->create(['title' => 'Разработка']);  
-$APP->talk->blog('design')->create(['title' => 'Дизайн']);  
+$APP->talk->blog('workspace')->create(['title' => 'Рабочее пространство']);  
   
-// Создать тред в канале  
-$APP->talk->blog('dev')->post('sprint-42')->create([  
-    'title'  => 'Спринт 42 — обсуждение',  
-    'author' => 'lead@example.com',  
-    'status' => 'open',  
+foreach (['general', 'dev', 'design', 'random'] as $channel) {  
+    $APP->talk->blog('workspace')->post($channel)->create([  
+        'title' => '#' . $channel,  
+    ]);  
+}  
+  
+// Отправить сообщение в канал  
+$APP->talk->blog('workspace')->post('general')->message()->create([  
+    'text'   => 'Всем привет! Сегодня деплой в 18:00',  
+    'author' => 'admin@example.com',  
 ]);  
   
-// Отправить сообщение  
-$APP->talk->blog('dev')->post('sprint-42')->message()->create([  
-    'text'   => 'Задачи на спринт загружены в трекер.',  
-    'author' => 'lead@example.com',  
-]);  
-  
-// Ответить с прикреплённым файлом  
-$APP->talk->blog('dev')->post('sprint-42')->message()->create([  
-    'text'   => 'Добавил схему архитектуры.',  
+// Ответить на сообщение (через meta)  
+$APP->talk->blog('workspace')->post('general')->message()->create([  
+    'text'   => '+1, буду готов',  
     'author' => 'dev@example.com',  
-    'files'  => ['/uploads/architecture-v2.png'],  
+    'meta'   => ['reply_to' => 15],  
 ]);  
   
-// Отредактировать своё сообщение  
-$APP->talk->blog('dev')->post('sprint-42')->message(17)->update([  
-    'text' => 'Добавил схему архитектуры (обновлённая версия).',  
-]);  
+// Получить последние 50 сообщений канала  
+$messages = $APP->talk->blog('workspace')->post('general')->message()->select(  
+    ['archived' => 0]  
+);  
+$messages = array_slice($messages, -50);  
   
-// Получить новые сообщения (polling)  
-$new = $APP->talk->blog('dev')->post('sprint-42')->message()->slice($lastCheck);  
-  
-// Закрыть тред по завершении спринта  
-$APP->talk->blog('dev')->post('sprint-42')->archive();  
+// Polling — новые сообщения с момента $lastCheck  
+$new = $APP->talk->blog('workspace')->post('general')->message()->slice($lastCheck);  
 ```  
   
 ---  
   
-### Комментарии к товарам / задачам  
+### Комментарии к товарам  
   
 ```php  
-// Комментарии к товару (blog = 'products', post = slug товара)  
-$APP->talk->blog('products')->post('product-' . $productId)->create([  
-    'title' => 'Комментарии к товару #' . $productId,  
+// Один блог для всех товаров  
+$APP->talk->blog('products')->create(['title' => 'Отзывы к товарам']);  
+  
+// Пост = товар (slug = product-{id})  
+$productSlug = 'product-' . $product['id'];  
+$APP->talk->blog('products')->post($productSlug)->create([  
+    'title' => $product['name'],  
 ]);  
   
-$APP->talk->blog('products')->post('product-' . $productId)->message()->create([  
-    'text'   => 'Отличное качество, рекомендую!',  
-    'author' => 'buyer@example.com',  
+// Покупатель оставляет отзыв  
+$APP->talk->blog('products')->post($productSlug)->message()->create([  
+    'text'   => 'Отличный товар, рекомендую!',  
+    'author' => $user['email'],  
+    'tags'   => ['review'],  
     'meta'   => ['rating' => 5],  
 ]);  
   
-// Комментарии к задаче в трекере  
-$APP->talk->blog('tasks')->post('task-' . $taskId)->message()->create([  
-    'text'   => 'Взял в работу.',  
-    'author' => 'dev@example.com',  
-    'tags'   => ['status-change'],  
-]);  
+// Модератор скрывает спам  
+$APP->talk->blog('products')->post($productSlug)->message(77)->archive();  
+  
+// Получить все активные отзывы  
+$reviews = $APP->talk->blog('products')->post($productSlug)->message()->select(  
+    ['archived' => 0]  
+);  
+  
+// Средний рейтинг — считается на уровне приложения из $msg['meta']['rating']  
 ```  
   
 ---  
@@ -602,24 +697,36 @@ $APP->talk->blog('tasks')->post('task-' . $taskId)->message()->create([
 ### Уведомления и системные сообщения  
   
 ```php  
-// Системное сообщение (смена статуса, автоматическое уведомление)  
-$APP->talk->blog('support')->post($ticketSlug)->message()->create([  
-    'text'   => 'Статус изменён: open → in_progress',  
+// Персональный канал уведомлений для каждого пользователя  
+$userSlug = 'notifications-' . $user['id'];  
+$APP->talk->blog('notifications')->post($userSlug)->create([]);  
+  
+// Отправить системное уведомление  
+$APP->talk->blog('notifications')->post($userSlug)->message()->create([  
+    'text'   => 'Ваш тикет #4821 закрыт',  
     'author' => 'system',  
     'tags'   => ['system'],  
-    'meta'   => ['event' => 'status_change', 'from' => 'open', 'to' => 'in_progress'],  
+    'meta'   => [  
+        'type'     => 'ticket_closed',  
+        'ticket'   => 'ticket-abc123',  
+        'link'     => '/support/ticket-abc123',  
+    ],  
 ]);  
   
-// Скрыть системные сообщения при отображении  
-$userMessages = $APP->talk->blog('support')->post($ticketSlug)->message()->select(['archived' => 0]);  
-// Фильтрация системных — на уровне шаблона по $msg['tags']  
+// Получить непрочитанные уведомления (через meta или tags)  
+$notifications = $APP->talk->blog('notifications')->post($userSlug)->message()->select(  
+    ['archived' => 0]  
+);  
+  
+// Пометить уведомление как прочитанное (мягкое удаление)  
+$APP->talk->blog('notifications')->post($userSlug)->message(99)->archive();  
 ```  
   
 ---  
   
 ## Именование slug  
   
-Slug (`name`) — строковый идентификатор блога или поста. Должен быть уникальным в пределах родительского блога.  
+Slug (`name`) — строковый идентификатор блога или поста. Должен быть уникальным в пределах родительского блога (но может повторяться в разных блогах).  
   
 | Сценарий | Пример slug |  
 |---|---|  
@@ -630,5 +737,9 @@ Slug (`name`) — строковый идентификатор блога ил�
 | Статья блога | `release-2-0`, `how-to-install` |  
 | Товар | `product-` + `$product['id']` |  
 | Задача | `task-` + `$task['id']` |  
+| Уведомления пользователя | `notifications-` + `$user['id']` |  
   
-Для динамически создаваемых сущностей (тикеты, заявки) используйте `uniqid()` или ID из внешней системы.
+**Правила:**  
+- Slug уникален в пределах родительского блога  
+- Для динамически создаваемых сущностей используйте `uniqid()` или ID из внешней системы  
+- Рекомендуется использовать только строчные буквы, цифры и дефис
