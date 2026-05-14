@@ -54,7 +54,7 @@ dir     = app/logs
 rotate  = 30  
   
 ; Канал по умолчанию (используется при вызове без channel())  
-channel = app  
+default = app  
   
 
 ```  
@@ -65,8 +65,8 @@ channel = app
 |---|---|---|---|  
 | `dir` | string | `app/log` | Корневая директория логов |  
 | `rotate` | int | `30` | Максимальное количество файлов на канал |  
-| `channel` | string | `app` | Имя канала по умолчанию |  
-| `[X] level` | string | глобальный | Настройки для канала X |  
+| `default` | string | `app` | Имя канала по умолчанию |  
+| `[channel.X] level` | string | глобальный | Настройки для канала X |  
   
 ---  
   
