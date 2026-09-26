@@ -14,6 +14,7 @@
 3. [Административный интерфейс](#административный-интерфейс)  
 4. [API фасада](#api-фасада)  
 5. [Конфигурация (catalog.ini)](#конфигурация-catalogini)  
+   - [Секции access и denied — права доступа](#секции-access-и-denied--права-доступа)  
 6. [Типы полей](#типы-полей)  
 7. [Связи между каталогами](#связи-между-каталогами-relation)  
 8. [Импорт и экспорт CSV](#импорт-и-экспорт-csv)  
@@ -104,6 +105,9 @@ author_id (`relation` → account), signed (`checkdate`), expires (`date`).
 - Импорт данных из CSV с маппингом колонок  
 - Экспорт каталога в CSV  
 - Быстрый доступ к редактированию конфига каталогов (`catalog.ini`)  
+- Визуальный редактор прав доступа (`admin/catalogs/access/edit?name={catalog}`):  
+  матрица «операция × поле» для разрешений и запретов, проверка эффективных  
+  прав произвольного логина  
   
 ---  
   
@@ -257,6 +261,39 @@ $config = $APP->catalog->config();
 ```php  
 $patterns = $APP->catalog->patterns();  
 // ['text' => ['head' => 'Текст'], 'html' => ['head' => 'HTML код'], ...]  
+```  
+  
+---  
+  
+### `$APP->catalog->access($name)`  
+  
+Возвращает объект `QCatalogAccess` — вычислитель прав доступа к записям  
+каталога по секциям `[access]` и `[denied]` конфига (см. ниже). Привязка  
+субъекта — методом `->as($login)`; без логина вычисляются права «гостя»  
+(совпадают только `*`-маски).  
+  
+```php  
+$ACC = $APP->catalog->access('books')->as($login);  
+  
+$ACC['update']             // bool — операция разрешена  
+$ACC['where']['update']    // sql|null — ограничение записей  
+$ACC['fields']['update']   // array|null — маски полей (null = все поля)  
+$ACC['denied']['update']   // array — маски запрещённых полей  
+  
+$ACC->fieldAllowed('update', 'price');    // bool  
+$data = $ACC->filterRecord('update', $data);  // отрезанные поля в ->dropped  
+```  
+  
+Объект читается как массив (`ArrayAccess`, только чтение). Проверки прав  
+делаются явно в контроллере — фасад сам по себе запросы не блокирует:  
+  
+```php  
+$ACC = $APP->catalog->access('books')->as($APP->user->login);  
+if (!$ACC['update']) throw new \Exception("Error access", 4);  
+  
+$orm  = $APP->catalog->items('books');  
+$orm->where($ACC['where']['update']);  
+$data = $ACC->filterRecord('update', $_POST['record']);  
 ```  
   
 ---  
@@ -458,6 +495,70 @@ articles.field.author_id.type   = "relation"
 articles.field.author_id.source = "account::account::login"  
 articles.field.author_id.ignore = 1   ; Показывать ID, не делать JOIN  
 ```  
+  
+---  
+  
+### Секции `[access]` и `[denied]` — права доступа  
+  
+Тонкая настройка прав на записи каталогов: кто и какие операции может выполнять,  
+над какими полями и над какими записями. Права проверяются через  
+`$APP->catalog->access()` (см. API выше).  
+  
+#### Синтаксис правила  
+  
+```ini  
+[access]  
+{catalog-mask}.{subject}.ops    = '["select","update"]'   ; обязателен  
+{catalog-mask}.{subject}.fields = '["name","price"]'      ; поля (по умолчанию ["*"])  
+{catalog-mask}.{subject}.where  = 'id > 0'                ; ограничение записей  
+  
+; По-операционные формы — спецификация для конкретной операции  
+{catalog-mask}.{subject}.fields.update = '["name"]'  
+{catalog-mask}.{subject}.where.update  = 'created > datetime("now","-1 day")'  
+```  
+  
+| Элемент | Значение |  
+|---------|----------|  
+| `{catalog-mask}` | Имя каталога или маска: `books`, `news-*`, `*` |  
+| `{subject}` | Логин или маска логина: `ivan`, `editor-*`, `*` (все, включая гостя). Точка в логине удваивается: `ivan..petrov` |  
+| `ops` | JSON-массив операций: `select` `insert` `update` `delete` `replace`; `["*"]` — все |  
+| `fields` | JSON-массив масок полей (`name`, `pr*`). По умолчанию — все поля |  
+| `where` | SQL-фрагмент (тот же синтаксис, что `events.view.where`) |  
+  
+#### Семантика  
+  
+- `[access]` — whitelist: если секция объявлена, операция разрешена только  
+  совпавшим субъектам. **Секций нет вообще → легаси-режим: всё открыто**  
+- `[denied]` — та же грамматика, проверяется **первой**: любое совпадение  
+  отменяет соответствующее разрешение  
+- Несколько правил с разными масками каталога/субъекта **объединяются**:  
+  операции и поля — union, `where` разных правил — OR  
+- `where.*` и `where.<op>` одного правила складываются через AND;  
+  правило без `where` = безусловный грант на все записи  
+- `fields.<op>` перекрывает `fields.*` для этой операции  
+- Запрет без `where` закрывает операцию целиком; с `where` — только часть записей  
+- Запрет по полям **вычитается** из разрешённых:  
+  `fields.allow *` + `denied.fields "salary"` → поле `salary` скрыто  
+  
+#### Пример  
+  
+```ini  
+[access]  
+books.*.ops        = '["select"]'              ; все видят  
+books.editor-*.ops = '["select","update"]'     ; редакторы правят  
+books.editor-*.fields = '["name","price"]'     ; только эти поля  
+books.editor-*.where.update = 'created > datetime("now","-1 day")'  ; только свежие  
+books.admin-*.ops  = '["*"]'                   ; админам всё  
+  
+[denied]  
+books.ivan-temp.ops    = '["update","delete"]' ; точечный запрет  
+books.*.fields         = '["salary","cost"]'   ; поля-табу для всех  
+```  
+  
+Правила удобно редактировать визуально —  
+`admin/catalogs/access/edit?name={catalog}` (матрица «операция × поле»,  
+проверка эффективных прав по логину). **Внимание:** сохранение через админку  
+переписывает `catalog.ini` целиком — комментарии в файле не сохраняются.  
   
 ---  
   
